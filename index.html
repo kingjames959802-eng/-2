@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Grand Luxury Christmas Tree (Standalone)</title>
+    
+    <!-- Tailwind CSS for UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=Cinzel:wght@400;700&display=swap" rel="stylesheet">
+    
+    <!-- Babel for compiling JSX in browser -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+      body, html { margin: 0; padding: 0; height: 100%; overflow: hidden; background-color: #001a14; }
+      #root { width: 100%; height: 100%; }
+      
+      /* Loading Overlay */
+      #loader {
+        position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+        background: #001a14; color: #d4af37;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        z-index: 9999; font-family: 'Cinzel', serif; transition: opacity 0.5s;
+      }
+      .spinner {
+        width: 50px; height: 50px; border: 3px solid #d4af37; border-top: 3px solid transparent;
+        border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 20px;
+      }
+      @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+
+    <!-- Import Map: Direct CDN links for React & Three.js -->
+    <script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@18.2.0",
+    "react-dom/client": "https://esm.sh/react-dom@18.2.0/client",
+    "three": "https://esm.sh/three@0.160.0",
+    "@react-three/fiber": "https://esm.sh/@react-three/fiber@8.15.14?external=react,react-dom,three",
+    "@react-three/drei": "https://esm.sh/@react-three/drei@9.96.1?external=react,react-dom,three,@react-three/fiber",
+    "uuid": "https://esm.sh/uuid@9.0.1",
+    "troika-three-text": "https://esm.sh/troika-three-text@0.47.1?external=three",
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.1/",
+    "react/": "https://aistudiocdn.com/react@^19.2.1/",
+    "@react-three/postprocessing": "https://aistudiocdn.com/@react-three/postprocessing@^3.0.4",
+    "postprocessing": "https://aistudiocdn.com/postprocessing@^6.38.0",
+    "vite": "https://aistudiocdn.com/vite@^7.2.7",
+    "@vitejs/plugin-react": "https://aistudiocdn.com/@vitejs/plugin-react@^5.1.2"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+<body>
+    <div id="loader">
+        <div class="spinner"></div>
+        <div>Loading 3D Engine...</div>
+        <div style="font-size: 0.8rem; margin-top: 10px; opacity: 0.7;">(Requires Internet Connection)</div>
+    </div>
+    
+    <div id="root"></div>
+
+    <!-- MAIN APP LOGIC -->
+    <script type="text/babel" data-type="module">
+        import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { Canvas, useFrame } from '@react-three/fiber';
+        import { OrbitControls, Environment, PerspectiveCamera, ContactShadows, Billboard, Text } from '@react-three/drei';
+        import * as THREE from 'three';
+
+        // --- Configuration ---
+        const TREE_HEIGHT = 10;
+        const MAX_RADIUS = 3.5;
+        const FOLIAGE_COUNT = 15000; 
+        const CHAOS_RADIUS = 18;
+
+        // --- Materials (High Intensity) ---
+        const GOLD_MAT = new THREE.MeshStandardMaterial({ 
+            color: "#FFD700", roughness: 0.0, metalness: 1.0, 
+            emissive: "#FFD700", emissiveIntensity: 0.4 
+        });
+        const RED_MAT = new THREE.MeshStandardMaterial({ color: "#D00000", roughness: 0.2, metalness: 0.5 });
+        const RED_METAL_MAT = new THREE.MeshStandardMaterial({ color: "#D00000", roughness: 0.1, metalness: 0.8 });
+        const WHITE_MAT = new THREE.MeshStandardMaterial({ color: "#F8F8FF", roughness: 0.1, metalness: 0.4 });
+        const GREEN_MAT = new THREE.MeshStandardMaterial({ color: "#006600", roughness: 0.2, metalness: 0.5 });
+        const RED_BOX_MAT = new THREE.MeshStandardMaterial({ color: "#C60C30", roughness: 0.6, metalness: 0.1 });
+        const GREEN_BOX_MAT = new THREE.MeshStandardMaterial({ color: "#228B22", roughness: 0.6, metalness: 0.1 });
+        const BLUE_BOX_MAT = new THREE.MeshStandardMaterial({ color: "#1E90FF", roughness: 0.6, metalness: 0.1 });
+        const GOLD_BOX_MAT = new THREE.MeshStandardMaterial({ color: "#DAA520", roughness: 0.4, metalness: 0.8 });
+        
+        const GLOW_MAT = new THREE.MeshStandardMaterial({ 
+            color: "#FFFFE0", emissive: "#FFFFFF", emissiveIntensity: 2.0, toneMapped: false 
+        });
+        const STRIP_MAT = new THREE.MeshStandardMaterial({ 
+            color: "#FFCC00", emissive: "#FFAA00", emissiveIntensity: 5.0, toneMapped: false 
+        });
+
+        // --- Shaders ---
+        const foliageVertexShader = `
+          uniform float uTime;
+          uniform float uProgress;
+          attribute vec3 aChaosPos;
+          attribute vec3 aTargetPos;
+          attribute float aRandom;
+          varying vec3 vColor;
+          float easeOutCubic(float x) { return 1.0 - pow(1.0 - x, 3.0); }
+          void main() {
+            float t = easeOutCubic(uProgress);
+            vec3 pos = mix(aChaosPos, aTargetPos, t);
+            if (uProgress > 0.8) {
+               float breathe = sin(uTime * 1.5 + pos.y * 0.5) * 0.05 * aRandom;
+               pos.x += breathe; pos.z += breathe;
+            }
+            float scale = (1.0 + sin(uTime * 5.0 + aRandom * 10.0) * 0.2) * (0.5 + 0.5 * uProgress);
+            vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+            gl_PointSize = (6.0 * aRandom + 3.0) * scale * (20.0 / -mvPosition.z);
+            gl_Position = projectionMatrix * mvPosition;
+            
+            vec3 darkGreen = vec3(0.0, 0.25, 0.1); 
+            vec3 lightGreen = vec3(0.1, 0.5, 0.2); 
+            vec3 gold = vec3(1.0, 0.9, 0.4);
+            vColor = mix(darkGreen, lightGreen, aRandom);
+            if (aRandom > 0.96) vColor = gold; 
+          }
+        `;
+
+        const foliageFragmentShader = `
+          varying vec3 vColor;
+          void main() {
+            vec2 center = gl_PointCoord - vec2(0.5);
+            float dist = length(center);
+            if (dist > 0.5) discard;
+            gl_FragColor = vec4(vColor, 1.0);
+          }
+        `;
+
+        // --- Components ---
+        const FoliageSystem = ({ progress }) => {
+          const shaderRef = useRef();
+          const { positions, chaosPositions, targetPositions, randoms } = useMemo(() => {
+            const p = new Float32Array(FOLIAGE_COUNT * 3);
+            const c = new Float32Array(FOLIAGE_COUNT * 3);
+            const t = new Float32Array(FOLIAGE_COUNT * 3);
+            const r = new Float32Array(FOLIAGE_COUNT);
+            for (let i = 0; i < FOLIAGE_COUNT; i++) {
+              const h = Math.random() * TREE_HEIGHT;
+              const radiusAtHeight = (1 - h / TREE_HEIGHT) * MAX_RADIUS;
+              const angle = Math.random() * Math.PI * 2;
+              const rDist = Math.sqrt(Math.random()) * radiusAtHeight;
+              t[i * 3] = Math.cos(angle) * rDist; t[i * 3 + 1] = h; t[i * 3 + 2] = Math.sin(angle) * rDist;
+              const u = Math.random(); const v = Math.random();
+              const theta = 2 * Math.PI * u; const phi = Math.acos(2 * v - 1);
+              const chaosR = CHAOS_RADIUS * Math.cbrt(Math.random());
+              c[i * 3] = chaosR * Math.sin(phi) * Math.cos(theta);
+              c[i * 3 + 1] = chaosR * Math.sin(phi) * Math.sin(theta) + TREE_HEIGHT/2;
+              c[i * 3 + 2] = chaosR * Math.cos(phi);
+              p[i * 3] = c[i * 3]; p[i * 3 + 1] = c[i * 3 + 1]; p[i * 3 + 2] = c[i * 3 + 2];
+              r[i] = Math.random();
+            }
+            return { positions: p, chaosPositions: c, targetPositions: t, randoms: r };
+          }, []);
+
+          useFrame(({ clock }) => {
+            if (shaderRef.current) {
+              shaderRef.current.uniforms.uTime.value = clock.getElapsedTime();
+              shaderRef.current.uniforms.uProgress.value = progress.current;
+            }
+          });
+
+          return (
+            <points>
+              <bufferGeometry>
+                <bufferAttribute attach="attributes-position" count={positions.length / 3} array={positions} itemSize={3} />
+                <bufferAttribute attach="attributes-aChaosPos" count={chaosPositions.length / 3} array={chaosPositions} itemSize={3} />
+                <bufferAttribute attach="attributes-aTargetPos" count={targetPositions.length / 3} array={targetPositions} itemSize={3} />
+                <bufferAttribute attach="attributes-aRandom" count={randoms.length} array={randoms} itemSize={1} />
+              </bufferGeometry>
+              <shaderMaterial
+                ref={shaderRef}
+                vertexShader={foliageVertexShader}
+                fragmentShader={foliageFragmentShader}
+                uniforms={{ uTime: { value: 0 }, uProgress: { value: 0 } }}
+                transparent depthWrite={false}
+              />
+            </points>
+          );
+        };
+        
+        // Corrected Component for HTML Version
+        const OrnamentSystem = ({ count, type, material, progress, isBase = false }) => {
+          const meshRef = useRef();
+          const dummy = useMemo(() => new THREE.Object3D(), []);
+          
+          const data = useMemo(() => {
+              return Array.from({ length: count }).map((_, i) => {
+                  if (type === 'strip') {
+                      const t = i / count; 
+                      const h = t * TREE_HEIGHT; // WRAP ENTIRE TREE (0 to 10)
+                      const r = (1 - h / TREE_HEIGHT) * MAX_RADIUS * 1.25; 
+                      const windings = 6; 
+                      const angle = t * Math.PI * 2 * windings;
+                      const x = Math.cos(angle) * r;
+                      const z = Math.sin(angle) * r;
+                      const y = h;
+                      const target = new THREE.Vector3(x, y, z);
+                      
+                      const nextT = (i + 1) / count;
+                      const nextH = nextT * TREE_HEIGHT;
+                      const nextR = (1 - nextH / TREE_HEIGHT) * MAX_RADIUS * 1.25;
+                      const nextAngle = nextT * Math.PI * 2 * windings;
+                      const nextPos = new THREE.Vector3(Math.cos(nextAngle) * nextR, nextH, Math.sin(nextAngle) * nextR);
+                      
+                      const d = new THREE.Object3D();
+                      d.position.copy(target);
+                      d.lookAt(nextPos);
+                      const targetRot = d.rotation.clone();
+
+                      return { target, chaos: new THREE.Vector3((Math.random()-0.5)*30, Math.random()*20, (Math.random()-0.5)*30), targetRot, scale: new THREE.Vector3(0.12, 0.12, 0.4) };
+                  }
+
+                  let h, r, tx, ty, tz;
+                  if (isBase) {
+                     h = Math.random() * 1.2;
+                     r = (Math.random() * 2.5) + 1.5; 
+                     const angle = Math.random() * Math.PI * 2;
+                     tx = Math.cos(angle) * r;
+                     ty = h;
+                     tz = Math.sin(angle) * r;
+                  } else {
+                     h = Math.random() * (TREE_HEIGHT - 1) + 0.5;
+                     r = (1 - h / TREE_HEIGHT) * MAX_RADIUS * (type === 'light' ? 0.6 : 0.9);
+                     const a = Math.random() * Math.PI * 2;
+                     tx = Math.cos(a)*r; ty = h; tz = Math.sin(a)*r;
+                  }
+                  
+                  const target = new THREE.Vector3(tx, ty, tz);
+                  const chaos = new THREE.Vector3((Math.random()-0.5)*30, Math.random()*20, (Math.random()-0.5)*30);
+                  
+                  let s = 1.0;
+                  if (type === 'box') s = 0.2 + Math.random() * 0.25; // Reduce Box Size
+                  else if (type === 'light') s = 0.08;
+                  else if (type === 'ball') s = 0.15 + Math.random() * 0.1; 
+                  
+                  const scale = new THREE.Vector3(s, s, s);
+                  const targetRot = new THREE.Euler(Math.random()*Math.PI, Math.random()*Math.PI, Math.random()*Math.PI);
+                  
+                  return { target, chaos, scale, targetRot };
+              });
+          }, [count, type, isBase]);
+
+          useFrame((state) => {
+            if (!meshRef.current) return;
+            const p = progress.current;
+            const t = state.clock.getElapsedTime();
+            data.forEach((d, i) => {
+                const factor = THREE.MathUtils.smoothstep(p, 0, 1);
+                const pos = new THREE.Vector3().lerpVectors(d.chaos, d.target, factor);
+                dummy.position.copy(pos);
+                
+                if (type === 'strip') {
+                    dummy.rotation.x = THREE.MathUtils.lerp(t+i, d.targetRot.x, factor);
+                    dummy.rotation.y = THREE.MathUtils.lerp(t*0.5+i, d.targetRot.y, factor);
+                    dummy.rotation.z = THREE.MathUtils.lerp(t*0.2, d.targetRot.z, factor);
+                    dummy.scale.copy(d.scale);
+                } else {
+                    dummy.rotation.set(t + i, t * 0.5, 0);
+                    const s = type === 'light' ? 0.08 : (type === 'star' ? 0.4 : d.scale.x);
+                    const scaleFactor = THREE.MathUtils.lerp(0.5, 1, factor);
+                    dummy.scale.set(s * scaleFactor, s * scaleFactor, s * scaleFactor);
+                }
+                
+                dummy.updateMatrix();
+                meshRef.current.setMatrixAt(i, dummy.matrix);
+            });
+            meshRef.current.instanceMatrix.needsUpdate = true;
+          });
+
+          let geo = type === 'box' || type === 'strip' ? new THREE.BoxGeometry(1,1,1) : new THREE.SphereGeometry(1, 16, 16);
+          if (type === 'light') geo = new THREE.IcosahedronGeometry(1, 0);
+
+          return <instancedMesh ref={meshRef} args={[geo, material, count]} castShadow receiveShadow />;
+        };
+
+        const GreetingCards = ({ progress }) => {
+            const cards = useMemo(() => Array.from({ length: 12 }).map((_, i) => {
+                const h = 1.5 + Math.random() * (TREE_HEIGHT - 3);
+                const r = (1 - h / TREE_HEIGHT) * MAX_RADIUS * 0.85; // Move inward to 0.85
+                const angle = (i / 12) * Math.PI * 2 + (Math.random() * 0.5);
+                return {
+                    target: new THREE.Vector3(Math.cos(angle) * r, h, Math.sin(angle) * r),
+                    chaos: new THREE.Vector3((Math.random()-0.5)*30, (Math.random()-0.5)*30, (Math.random()-0.5)*30)
+                };
+            }), []);
+
+            const groupRef = useRef();
+            useFrame((state) => {
+                if (!groupRef.current) return;
+                const p = progress.current;
+                const t = THREE.MathUtils.smoothstep(p, 0.4, 1.0);
+                const s = THREE.MathUtils.lerp(0, 1, t);
+                groupRef.current.scale.set(s, s, s);
+                groupRef.current.children.forEach((child, i) => {
+                    if (i >= cards.length) return;
+                    child.position.lerp(cards[i].target, 0.1);
+                    child.position.y += Math.sin(state.clock.elapsedTime + i) * 0.005;
+                });
+            });
+
+            return (
+                <group ref={groupRef}>
+                    {cards.map((_, i) => (
+                        <Billboard key={i} follow={true}>
+                             <group>
+                                <mesh position={[0, 0, -0.01]}>
+                                    <boxGeometry args={[0.6, 0.4, 0.03]} />
+                                    <meshStandardMaterial color="#FFF8E7" />
+                                </mesh>
+                                <mesh position={[0, 0, -0.02]}>
+                                    <boxGeometry args={[0.65, 0.45, 0.02]} />
+                                    <meshStandardMaterial color="#FFD700" metalness={1} roughness={0.2} />
+                                </mesh>
+                                <Text position={[0, 0.05, 0.02]} fontSize={0.1} color="#C60C30" anchorX="center" anchorY="middle" outlineWidth={0.002} outlineColor="#FFD700">Merry</Text>
+                                <Text position={[0, -0.08, 0.02]} fontSize={0.07} color="#C60C30" anchorX="center" anchorY="middle">Christmas</Text>
+                            </group>
+                        </Billboard>
+                    ))}
+                </group>
+            )
+        }
+
+        const FivePointedStar = ({ isFormed }) => {
+           const ref = useRef();
+           const shape = useMemo(() => {
+                const s = new THREE.Shape();
+                const pts = 5; const outer = 1.0; const inner = 0.45;
+                for (let i = 0; i < pts * 2; i++) {
+                    const r = i % 2 === 0 ? outer : inner;
+                    // Adjusted angle offset to + PI/2 to point upwards
+                    const a = (i / (pts * 2)) * Math.PI * 2 + Math.PI / 2;
+                    if (i === 0) s.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+                    else s.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+                }
+                s.closePath(); return s;
+           }, []);
+           const geom = useMemo(() => new THREE.ExtrudeGeometry(shape, { depth: 0.3, bevelEnabled: true, bevelThickness: 0.1, bevelSize: 0.05 }), [shape]);
+
+           useFrame((state) => {
+               if(ref.current) {
+                   const t = isFormed ? 1.5 : 0;
+                   ref.current.scale.lerp(new THREE.Vector3(t,t,t), 0.05);
+                   ref.current.rotation.y = state.clock.getElapsedTime() * 1.5;
+               }
+           });
+           return (
+               <group position={[0, TREE_HEIGHT + 1.0, 0]} ref={ref}>
+                   <mesh geometry={geom} material={GOLD_MAT}>
+                       <meshStandardMaterial color="#FFD700" emissive="#FFD700" emissiveIntensity={4.0} roughness={0} metalness={1} toneMapped={false} />
+                   </mesh>
+                   <pointLight color="#FFD700" intensity={30} distance={15} decay={2} />
+               </group>
+           )
+        }
+
+        const LuxuryTree = ({ isFormed }) => {
+          const progress = useRef(0);
+          useFrame((_, delta) => {
+            const target = isFormed ? 1 : 0;
+            progress.current = THREE.MathUtils.lerp(progress.current, target, delta * 1.5);
+          });
+
+          return (
+            <group>
+              <FoliageSystem progress={progress} />
+              
+              {/* Ornaments - Reduced to 100, switched type to 'ball' */}
+              <OrnamentSystem count={100} type="ball" material={GOLD_MAT} progress={progress} />
+              <OrnamentSystem count={100} type="ball" material={RED_METAL_MAT} progress={progress} />
+              <OrnamentSystem count={200} type="ball" material={WHITE_MAT} progress={progress} />
+              
+              {/* Tree Gifts - Reduced size */}
+              <OrnamentSystem count={100} type="box" material={RED_BOX_MAT} progress={progress} />
+              <OrnamentSystem count={100} type="box" material={GREEN_BOX_MAT} progress={progress} />
+
+              {/* Base Gifts - Reduced size */}
+              <OrnamentSystem count={40} type="box" material={RED_BOX_MAT} progress={progress} isBase={true} />
+              <OrnamentSystem count={40} type="box" material={GREEN_BOX_MAT} progress={progress} isBase={true} />
+              <OrnamentSystem count={40} type="box" material={BLUE_BOX_MAT} progress={progress} isBase={true} />
+              <OrnamentSystem count={40} type="box" material={GOLD_BOX_MAT} progress={progress} isBase={true} />
+
+              <OrnamentSystem count={600} type="light" material={GLOW_MAT} progress={progress} />
+              <OrnamentSystem count={1000} type="strip" material={STRIP_MAT} progress={progress} />
+              
+              <GreetingCards progress={progress} />
+              <FivePointedStar isFormed={isFormed} />
+            </group>
+          );
+        };
+
+        const Overlay = ({ isFormed, toggleFormed }) => (
+            <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-12 z-10">
+                <header className="text-center transition-opacity duration-1000" style={{opacity: isFormed ? 1 : 0.6}}>
+                    <h1 className="font-serif text-5xl text-[#FFD700] drop-shadow-md mb-2">Grand Luxury</h1>
+                    <h2 className="text-white text-2xl italic tracking-widest">Christmas Collection</h2>
+                </header>
+                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-auto">
+                    <button onClick={toggleFormed} className="bg-[#FFD700] hover:bg-white text-[#001a14] font-bold py-4 px-10 rounded shadow-[0_0_30px_#FFD700] transition-all transform hover:scale-110 tracking-widest uppercase">
+                        {isFormed ? 'Release' : 'Assemble'}
+                    </button>
+                </div>
+                <div className="text-center text-[#FFD700] text-xs uppercase tracking-[0.3em]">Interactive WebGL Experience</div>
+            </div>
+        );
+
+        const App = () => {
+          const [isFormed, setIsFormed] = useState(false);
+          
+          useEffect(() => {
+             const loader = document.getElementById('loader');
+             if(loader) loader.style.display = 'none';
+          }, []);
+
+          return (
+            <div className="relative w-full h-full">
+              <Canvas shadows camera={{ position: [0, 2, 16], fov: 45 }} gl={{ antialias: true, toneMapping: THREE.ReinhardToneMapping, toneMappingExposure: 2.5 }}>
+                 <color attach="background" args={['#001a14']} />
+                 <fog attach="fog" args={['#001a14', 10, 30]} />
+
+                 <Suspense fallback={null}>
+                    <PerspectiveCamera makeDefault position={[0, 0, 16]} />
+                    <OrbitControls minPolarAngle={Math.PI/4} maxPolarAngle={Math.PI/1.8} enablePan={false} autoRotate={isFormed} autoRotateSpeed={0.5} />
+                    
+                    <ambientLight intensity={0.5} color="#004400" />
+                    <spotLight position={[10, 20, 10]} angle={0.3} penumbra={1} intensity={150} castShadow color="#FFF0D0" />
+                    <pointLight position={[-10, 5, -5]} intensity={50} color="#FFD700" />
+                    <pointLight position={[5, -2, 5]} intensity={50} color="#FF0000" />
+                    
+                    <group position={[0, -4, 0]}>
+                        <LuxuryTree isFormed={isFormed} />
+                        <ContactShadows resolution={512} scale={40} blur={2} opacity={0.6} color="#000000" />
+                    </group>
+                 </Suspense>
+              </Canvas>
+              <Overlay isFormed={isFormed} toggleFormed={() => setIsFormed(!isFormed)} />
+            </div>
+          );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>
